@@ -1,0 +1,287 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Roasters Order System</title>
+    <!-- පිටතින් ලබාගන්නා ලයිබ්‍රරි (PDF සහ Database සඳහා) -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.15.0/firebase-database-compat.js"></script>
+    
+    <style>
+        /* මෙතැන ඇත්තේ App එකේ පෙනුම සකසන CSS කේතයි */
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; background: #f0f2f5; padding: 15px; }
+        .container { max-width: 450px; margin: auto; background: white; padding: 25px; border-radius: 15px; box-shadow: 0 4px 15px rgba(0,0,0,0.2); }
+        h2, h3 { text-align: center; color: #333; }
+        input, select, button, textarea { width: 100%; padding: 12px; margin: 8px 0; border-radius: 8px; border: 1px solid #ddd; box-sizing: border-box; }
+        button { background: #4CAF50; color: white; border: none; font-weight: bold; cursor: pointer; transition: 0.3s; }
+        button:hover { background: #45a049; }
+        .hidden { display: none; }
+        .receipt-area { border: 2px dashed #bbb; padding: 10px; margin-top: 10px; min-height: 100px; background: #fff9e6; }
+        .history-item { border-bottom: 1px solid #eee; padding: 10px 0; font-size: 13px; }
+        .back-btn { background: #6c757d; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- 1. LOGIN SECTION -->
+    <div id="login-section">
+        <h2>Roasters Login</h2>
+        <input type="text" id="username" placeholder="Username">
+        <input type="password" id="password" placeholder="Password">
+        <button onclick="handleLogin()">Login</button>
+        <p onclick="showRecovery()" style="color:blue; text-align:center; cursor:pointer; font-size: 13px;">Forgot Password?</p>
+        <hr>
+        <button style="background: #2196F3;" onclick="showBranchCreate()">Create New Branch</button>
+    </div>
+
+    <!-- 2. MAIN MENU -->
+    <div id="main-section" class="hidden">
+        <h3>Welcome, <span id="display-user"></span></h3>
+        <button onclick="showSection('add-items-section')">+ Add Coffee/Dessert Names</button>
+        <button onclick="startOrder()" style="background: #ff9800;">Create New Order</button>
+        <button id="fbm-btn" class="hidden" onclick="showHistory()" style="background: #673ab7;">FBM Back Office History</button>
+        <button class="back-btn" onclick="logout()">Logout</button>
+    </div>
+
+    <!-- 3. ADD ITEMS (Password 123) -->
+    <div id="add-items-section" class="hidden">
+        <h3>Add New Items</h3>
+        <p style="font-size: 12px; color: gray;">Select category and save the item name first.</p>
+        <select id="item-type">
+            <option value="coffee">Coffee</option>
+            <option value="dessert">Dessert</option>
+            <option value="more">More Items (Custom Qty)</option>
+        </select>
+        <input type="text" id="new-item-name" placeholder="Item Name (e.g. Latte / Cake)">
+        <button onclick="saveItemToDb()">Save Item Name</button>
+        <button class="back-btn" onclick="showSection('main-section')">Back</button>
+    </div>
+
+    <!-- 4. ORDERING SECTION -->
+    <div id="order-section" class="hidden">
+        <h3>Order Receipt</h3>
+        <div id="receipt-list" class="receipt-area"></div>
+        <button onclick="showSelection('coffee')">+ Add Coffee</button>
+        <button onclick="showSelection('dessert')">+ Add Dessert</button>
+        <button onclick="showSelection('more')">+ Add More Item</button>
+        <hr>
+        <button style="background:#e91e63" onclick="showSection('export-section')">Proceed to Export</button>
+        <button class="back-btn" onclick="showSection('main-section')">Cancel Order</button>
+    </div>
+
+    <!-- 5. ITEM SELECTION -->
+    <div id="selection-section" class="hidden">
+        <h3 id="sel-title">Select Item</h3>
+        <select id="item-dropdown"></select>
+        <input type="text" id="order-qty" placeholder="Enter Quantity / Grams">
+        <button onclick="addItemToReceipt()">Add to Receipt</button>
+        <button class="back-btn" onclick="showSection('order-section')">Back</button>
+    </div>
+
+    <!-- 6. EXPORT & FINAL DETAILS -->
+    <div id="export-section" class="hidden">
+        <h3>Export Details</h3>
+        <input type="text" id="order-person" placeholder="Your Name">
+        <input type="text" id="branch-name-val" placeholder="Branch Name">
+        <input type="text" id="remarks" placeholder="Remarks">
+        <textarea id="extra-notes" placeholder="Additional Notes"></textarea>
+        <button onclick="exportPdf()">Download PDF & Save History</button>
+        <button style="background:#25D366" onclick="shareWhatsapp()">Share on WhatsApp</button>
+        <button class="back-btn" onclick="showSection('order-section')">Back</button>
+    </div>
+
+    <!-- 7. HISTORY (FBM ONLY) -->
+    <div id="history-section" class="hidden">
+        <h3>Branch History</h3>
+        <div id="history-list" style="max-height: 300px; overflow-y: scroll; border: 1px solid #ccc; padding: 5px;"></div>
+        <button onclick="downloadAllHistory()">Download All (CSV)</button>
+        <button class="back-btn" onclick="showSection('main-section')">Back</button>
+    </div>
+</div>
+
+<script>
+     const firebaseConfig = {
+    apiKey: "AIzaSyChpXLeRkVRKgAobMCAsSWONIkDJpfA_m4",
+    authDomain: "roasters-order-desk.firebaseapp.com",
+    databaseURL: "https://roasters-order-desk-default-rtdb.firebaseio.com",
+    projectId: "roasters-order-desk",
+    storageBucket: "roasters-order-desk.firebasestorage.app",
+    messagingSenderId: "453089010742",
+    appId: "1:453089010742:web:3aa6f5584970e4b4d2e497",
+    measurementId: "G-G4DK4R5Z0E"
+};
+
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+
+    let currentUser = "";
+    let currentReceipt = [];
+
+    // Login Logic
+    function handleLogin() {
+        const u = document.getElementById('username').value;
+        const p = document.getElementById('password').value;
+
+        if(u === "roasters" && p === "123") {
+            loginSuccess("Admin");
+        } else if(u === "ANATOLI" && p === "9876") {
+            document.getElementById('fbm-btn').classList.remove('hidden');
+            loginSuccess("FBM Back Office");
+        } else {
+            db.ref('branches/' + u).once('value', (snap) => {
+                if(snap.exists() && snap.val().pass === p) {
+                    loginSuccess(u);
+                } else {
+                    alert("Incorrect Login Details!");
+                }
+            });
+        }
+    }
+
+    function loginSuccess(name) {
+        currentUser = name;
+        document.getElementById('display-user').innerText = name;
+        showSection('main-section');
+    }
+
+    // Navigation
+    function showSection(id) {
+        document.querySelectorAll('.container > div').forEach(div => div.classList.add('hidden'));
+        document.getElementById(id).classList.remove('hidden');
+    }
+
+    // Add Items to Library
+    function saveItemToDb() {
+        const pass = prompt("Enter Admin Password (123):");
+        if(pass !== "123") return alert("Wrong Password!");
+
+        const type = document.getElementById('item-type').value;
+        const name = document.getElementById('new-item-name').value;
+        if(!name) return alert("Enter item name!");
+
+        db.ref('library/' + type).push(name);
+        alert("Item Saved Successfully!");
+        document.getElementById('new-item-name').value = "";
+    }
+
+    // Ordering
+    function startOrder() {
+        currentReceipt = [];
+        document.getElementById('receipt-list').innerHTML = "No items added.";
+        showSection('order-section');
+    }
+
+    function showSelection(cat) {
+        const dropdown = document.getElementById('item-dropdown');
+        dropdown.innerHTML = "<option>Loading...</option>";
+        
+        db.ref('library/' + cat).once('value', (snap) => {
+            dropdown.innerHTML = "";
+            snap.forEach(child => {
+                let opt = document.createElement('option');
+                opt.value = child.val();
+                opt.innerText = child.val();
+                dropdown.appendChild(opt);
+            });
+            document.getElementById('sel-title').innerText = "Select " + cat;
+            showSection('selection-section');
+        });
+    }
+
+    function addItemToReceipt() {
+        const name = document.getElementById('item-dropdown').value;
+        const qty = document.getElementById('order-qty').value;
+        if(!qty) return alert("Enter Quantity!");
+        currentReceipt.push({ name, qty });
+        
+        const list = document.getElementById('receipt-list');
+        list.innerHTML = currentReceipt.map(i => `<div class="history-item">${i.name} - <b>${i.qty}</b></div>`).join('');
+        showSection('order-section');
+    }
+
+    // PDF Export
+    function exportPdf() {
+        const { jsPDF } = window.jspdf;
+        const doc = new jsPDF();
+        const date = new Date().toLocaleString();
+        
+        const person = document.getElementById('order-person').value;
+        const bName = document.getElementById('branch-name-val').value;
+        if(!person || !bName) return alert("Please fill Name and Branch!");
+
+        doc.setFontSize(18);
+        doc.text("ROASTERS SPECIALTY COFFEE", 10, 20);
+        doc.setFontSize(12);
+        doc.text("Date: " + date, 10, 30);
+        doc.text("Branch: " + bName, 10, 40);
+        doc.text("Order Person: " + person, 10, 50);
+        doc.text("--------------------------------------------------", 10, 60);
+
+        let y = 70;
+        currentReceipt.forEach(item => {
+            doc.text(`${item.name} ........... ${item.qty}`, 10, y);
+            y += 10;
+        });
+
+        doc.text("--------------------------------------------------", 10, y + 5);
+        doc.text("Remarks: " + document.getElementById('remarks').value, 10, y + 15);
+
+        // Save to Database History
+        db.ref('history').push({
+            timestamp: date,
+            branch: bName,
+            person: person,
+            items: currentReceipt,
+            remarks: document.getElementById('remarks').value
+        });
+
+        doc.save(`Order_${bName}.pdf`);
+        alert("Order Exported and Saved to History!");
+    }
+
+    function shareWhatsapp() {
+        let text = `*New Order - Roasters*\nBranch: ${document.getElementById('branch-name-val').value}\nItems:\n`;
+        currentReceipt.forEach(i => text += `- ${i.name}: ${i.qty}\n`);
+        window.open(`https://wa.me/?text=${encodeURIComponent(text)}`, '_blank');
+    }
+
+    // FBM History
+    function showHistory() {
+        const list = document.getElementById('history-list');
+        list.innerHTML = "Loading history...";
+        db.ref('history').once('value', (snap) => {
+            list.innerHTML = "";
+            snap.forEach(child => {
+                const data = child.val();
+                list.innerHTML += `<div class="history-item"><b>${data.branch}</b> - ${data.timestamp}<br>${data.person} ordered ${data.items.length} items.</div>`;
+            });
+            showSection('history-section');
+        });
+    }
+
+    function showRecovery() {
+        const code = prompt("Enter Recovery Password:");
+        if(code === "2103") {
+            const branch = prompt("Enter Branch Name to Reset:");
+            const newPass = prompt("Enter New Password:");
+            db.ref('branches/' + branch).set({ pass: newPass });
+            alert("Success! Password Reset.");
+        }
+    }
+
+    function showBranchCreate() {
+        const b = prompt("New Branch Name:");
+        const p = prompt("New Branch Password:");
+        if(b && p) {
+            db.ref('branches/' + b).set({ pass: p });
+            alert("Branch " + b + " Created!");
+        }
+    }
+
+    function logout() { location.reload(); }
+</script>
+</body>
+</html>
